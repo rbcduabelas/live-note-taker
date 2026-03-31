@@ -21,28 +21,34 @@
         .controls {
             text-align: center;
             padding: 20px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
         }
-        button {
-            padding: 12px 24px;
-            font-size: 16px;
+        button, .btn-upload {
+            padding: 10px 20px;
+            font-size: 15px;
             font-weight: bold;
             border: none;
             border-radius: 5px;
             cursor: pointer;
             box-shadow: 0 2px 4px rgba(0,0,0,0.2);
             transition: 0.3s;
+            display: inline-block;
         }
-        #btnMulai {
-            background-color: #003D79;
-            color: white;
-        }
+        #btnMulai { background-color: #003D79; color: white; }
         #btnMulai:hover { background-color: #002855; }
         
-        #btnBerhenti {
-            background-color: #dc3545; /* Merah untuk berhenti */
-            color: white;
-            display: none;
-        }
+        #btnBerhenti { background-color: #dc3545; color: white; display: none; }
+        
+        #btnHapus { background-color: #6c757d; color: white; }
+        #btnHapus:hover { background-color: #5a6268; }
+
+        .btn-upload { background-color: #28a745; color: white; }
+        .btn-upload:hover { background-color: #218838; }
+        input[type="file"] { display: none; }
+
         .container {
             display: flex;
             flex-wrap: wrap; 
@@ -95,11 +101,15 @@
     <div class="controls">
         <button id="btnMulai">🎙️ Mulai Menyimak</button>
         <button id="btnBerhenti">🛑 Hentikan</button>
+        <button id="btnHapus">🗑️ Bersihkan Layar</button>
+        
+        <label for="fileUpload" class="btn-upload">📄 Upload File Teks (.txt)</label>
+        <input type="file" id="fileUpload" accept=".txt">
     </div>
 
     <div class="container">
         <div class="box">
-            <h3>Transkrip Mentah (Live)</h3>
+            <h3>Transkrip Mentah</h3>
             <div id="transkripArea">
                 <span id="teksFinal" class="final-text"></span>
                 <span id="teksInterim" class="interim-text"></span>
@@ -109,57 +119,135 @@
         <div class="box" id="panelKanan">
             <h3>Hasil Laporan (Otomatis)</h3>
             <div id="laporanArea">
-                <em style="color: #666;">Menunggu Anda berbicara...</em>
+                <em style="color: #666;">Menunggu Anda berbicara atau mengunggah file...</em>
             </div>
         </div>
     </div>
 
     <script>
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const btnMulai = document.getElementById('btnMulai');
+        const btnBerhenti = document.getElementById('btnBerhenti');
+        const btnHapus = document.getElementById('btnHapus');
+        const fileUpload = document.getElementById('fileUpload');
         
+        const teksFinalArea = document.getElementById('teksFinal');
+        const teksInterimArea = document.getElementById('teksInterim');
+        const laporanArea = document.getElementById('laporanArea');
+        const panelKanan = document.getElementById('panelKanan');
+
+        let finalTranscript = '';
+        let idLoading = 0; 
+
+        // ==========================================
+        // FUNGSI MENGIRIM DATA KE GAS (DIPISAH AGAR BISA DIPAKAI BERULANG)
+        // ==========================================
+        function kirimKeGAS(teksMentah) {
+            if (teksMentah.trim() === '') return;
+
+            idLoading++;
+            const currentLoadingId = 'loading-' + idLoading;
+            
+            if(laporanArea.innerHTML.includes("Menunggu Anda berbicara")) {
+                laporanArea.innerHTML = ''; 
+            }
+
+            laporanArea.innerHTML += `<div id="${currentLoadingId}" class="loading-text">⚙️ Sedang memproses laporan ke AI...</div>`;
+            panelKanan.scrollTop = panelKanan.scrollHeight; 
+            
+            // --- GANTI URL DI BAWAH INI DENGAN URL WEB APP GAS ANDA ---
+            const gasUrl = 'https://script.google.com/macros/s/AKfycbyR-O4e9CrE4fnZyN4H0tFJa4sEjkbQ2l1pRMzK1CLwHiNy_K5Y0qxKYwkwVKtaWkYy/exec'; 
+            // -----------------------------------------------------------
+
+            fetch(gasUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'text/plain;charset=utf-8',
+                },
+                body: JSON.stringify({ teks: teksMentah })
+            })
+            .then(response => response.json())
+            .then(data => {
+                const loadingElement = document.getElementById(currentLoadingId);
+                if (loadingElement) loadingElement.remove();
+                
+                if(data.status === 'success') {
+                    laporanArea.innerHTML += `<div class="laporan-item">${data.laporan}</div>`;
+                } else {
+                    laporanArea.innerHTML += `<div class="laporan-item" style="border-color: red;">❌ Error dari server: ${data.pesan}</div>`;
+                }
+                panelKanan.scrollTop = panelKanan.scrollHeight;
+            })
+            .catch(error => {
+                const loadingElement = document.getElementById(currentLoadingId);
+                if (loadingElement) {
+                    loadingElement.innerHTML = `<span style="color:red;">❌ Gagal koneksi ke server GAS: ${error.message}</span>`;
+                }
+            });
+        }
+
+        // ==========================================
+        // FITUR BERSHKAN LAYAR (RESET)
+        // ==========================================
+        btnHapus.addEventListener('click', () => {
+            if(confirm("Apakah Anda yakin ingin menghapus semua teks di layar?")) {
+                finalTranscript = '';
+                teksFinalArea.innerHTML = '';
+                teksInterimArea.innerHTML = '';
+                laporanArea.innerHTML = '<em style="color: #666;">Menunggu Anda berbicara atau mengunggah file...</em>';
+            }
+        });
+
+        // ==========================================
+        // FITUR UPLOAD FILE TEKS (.TXT)
+        // ==========================================
+        fileUpload.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const isiTeks = event.target.result;
+                
+                // Tambahkan teks dari file ke panel kiri
+                finalTranscript += isiTeks + ' ';
+                teksFinalArea.innerHTML = finalTranscript;
+                
+                // Langsung kirim isi file tersebut ke GAS untuk dirapikan
+                kirimKeGAS(isiTeks);
+                
+                // Reset input file agar bisa pilih file yang sama lagi jika perlu
+                fileUpload.value = ''; 
+            };
+            reader.readAsText(file);
+        });
+
+        // ==========================================
+        // PENGATURAN MIKROFON (SPEECH RECOGNITION)
+        // ==========================================
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!SpeechRecognition) {
-            alert("Maaf, browser Anda tidak mendukung fitur ini. Gunakan Google Chrome desktop atau perbarui browser Anda.");
+            alert("Maaf, browser Anda tidak mendukung fitur mikrofon ini.");
         } else {
             const recognition = new SpeechRecognition();
-            
             recognition.continuous = true; 
             recognition.interimResults = true; 
             recognition.lang = 'id-ID'; 
 
-            const btnMulai = document.getElementById('btnMulai');
-            const btnBerhenti = document.getElementById('btnBerhenti');
-            const teksFinalArea = document.getElementById('teksFinal');
-            const teksInterimArea = document.getElementById('teksInterim');
-            const laporanArea = document.getElementById('laporanArea');
-            const panelKanan = document.getElementById('panelKanan');
-
-            let finalTranscript = '';
-            let idLoading = 0; 
-
             recognition.onerror = (event) => {
                 console.error("Error mikrofon:", event.error);
-                alert("Gagal mendengar suara! Alasan error: [" + event.error + "]");
                 btnBerhenti.style.display = 'none';
                 btnMulai.style.display = 'inline-block';
             };
 
             recognition.onstart = () => {
-                console.log("Mikrofon aktif dan mulai mendengarkan...");
                 btnBerhenti.style.backgroundColor = '#28a745'; 
                 btnBerhenti.innerHTML = '🎙️ Sedang Mendengar... (Klik untuk Stop)';
             };
 
             btnMulai.addEventListener('click', () => {
-                try {
-                    recognition.start();
-                    btnMulai.style.display = 'none';
-                    btnBerhenti.style.display = 'inline-block';
-                    if(laporanArea.innerHTML.includes("Menunggu Anda berbicara")) {
-                        laporanArea.innerHTML = ''; 
-                    }
-                } catch (e) {
-                    console.error("Gagal memulai recognition:", e);
-                }
+                recognition.start();
+                btnMulai.style.display = 'none';
+                btnBerhenti.style.display = 'inline-block';
             });
 
             btnBerhenti.addEventListener('click', () => {
@@ -187,45 +275,9 @@
                 teksFinalArea.innerHTML = finalTranscript;
                 teksInterimArea.innerHTML = interimTranscript;
                 
-                // MENGIRIM DATA KE GOOGLE APPS SCRIPT VIA FETCH API
+                // Menggunakan fungsi yang sama untuk mengirim teks live ke GAS
                 if (kalimatBaruSelesai.trim() !== '') {
-                    idLoading++;
-                    const currentLoadingId = 'loading-' + idLoading;
-                    
-                    laporanArea.innerHTML += `<div id="${currentLoadingId}" class="loading-text">⚙️ Sedang memproses laporan ke AI...</div>`;
-                    panelKanan.scrollTop = panelKanan.scrollHeight; 
-                    
-                    // --- GANTI URL DI BAWAH INI DENGAN URL WEB APP GAS ANDA ---
-                    const gasUrl = 'https://script.google.com/macros/s/AKfycbyR-O4e9CrE4fnZyN4H0tFJa4sEjkbQ2l1pRMzK1CLwHiNy_K5Y0qxKYwkwVKtaWkYy/exec'; 
-                    // -----------------------------------------------------------
-
-                    fetch(gasUrl, {
-                        method: 'POST',
-                        // Menggunakan text/plain agar tidak terkena error CORS preflight di GAS
-                        headers: {
-                            'Content-Type': 'text/plain;charset=utf-8',
-                        },
-                        body: JSON.stringify({ teks: kalimatBaruSelesai })
-                    })
-                    .then(response => response.json())
-                    .then(data => {
-                        const loadingElement = document.getElementById(currentLoadingId);
-                        if (loadingElement) loadingElement.remove();
-                        
-                        if(data.status === 'success') {
-                            laporanArea.innerHTML += `<div class="laporan-item">${data.laporan}</div>`;
-                        } else {
-                            laporanArea.innerHTML += `<div class="laporan-item" style="border-color: red;">❌ Error dari server: ${data.pesan}</div>`;
-                        }
-                        panelKanan.scrollTop = panelKanan.scrollHeight;
-                    })
-                    .catch(error => {
-                        const loadingElement = document.getElementById(currentLoadingId);
-                        if (loadingElement) {
-                            loadingElement.innerHTML = `<span style="color:red;">❌ Gagal koneksi ke server GAS: ${error.message}</span>`;
-                        }
-                        console.error("Fetch Error:", error);
-                    });
+                    kirimKeGAS(kalimatBaruSelesai);
                 }
             };
 
